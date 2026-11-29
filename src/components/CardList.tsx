@@ -1,83 +1,59 @@
 import { useEffect, useRef, useState, type ComponentProps, type FormEvent } from 'react'
-import { Loader2, Pin, PinOff, Plus, RotateCcw, Settings } from 'lucide-react'
+import { Archive, ArchiveRestore, ChevronLeft, FolderInput, Plus, RotateCcw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { CardSearchInput } from '@/components/CardSearchInput'
-import { Toggle } from '@/components/ui/toggle'
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
-import { StarRating } from '@/components/StarRating'
-import { SettingsDialog } from '@/components/SettingsDialog'
-import { useUpdateCardPin } from '@/hooks/useCards'
+import { MoveCardDialog } from '@/components/MoveCardDialog'
+import { useUpdateCardArchived } from '@/hooks/useCards'
 import { cn } from '@/lib/utils'
 import { contentSnippet, highlightText } from '@/lib/highlight'
-import type { Card } from '@/lib/types'
-
-const RECENT_SORT_KEY = 'cards.recent-sort'
-
-function loadRecentSort(): boolean {
-  try {
-    return localStorage.getItem(RECENT_SORT_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
-function saveRecentSort(value: boolean) {
-  try {
-    localStorage.setItem(RECENT_SORT_KEY, value ? '1' : '0')
-  } catch {}
-}
+import type { Card, Collection } from '@/lib/types'
 
 type CardListProps = {
   cards: Card[]
+  collections: Collection[]
+  collectionName?: string
+  // 已归档列表：不可新增，卡片来自多个合集，操作以“取消归档”为主
+  archived?: boolean
   keyword: string
   selectedId: number | null
-  appVersion?: string
-  checkingUpdate?: boolean
-  showFooter?: boolean
-  cardTotal?: number
+  showCollectionNames?: boolean
   onSelect: (id: number) => void
   onCreate: () => void
   onSearch: (keyword: string) => void
+  onMoved: (cardId: number, collectionId: number) => void
+  onBack?: () => void
 }
 
 export function CardList({
   cards,
+  collections,
+  collectionName,
+  archived = false,
   keyword,
   selectedId,
-  appVersion,
-  checkingUpdate,
-  showFooter = false,
-  cardTotal = 0,
+  showCollectionNames = false,
   onSelect,
   onCreate,
   onSearch,
+  onMoved,
+  onBack,
 }: CardListProps) {
   const [draft, setDraft] = useState(keyword)
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [recent, setRecent] = useState(loadRecentSort)
   const [error, setError] = useState<string | null>(null)
-  const updatePin = useUpdateCardPin()
+  const [moveTarget, setMoveTarget] = useState<Card | null>(null)
+  const updateArchived = useUpdateCardArchived()
 
   useEffect(() => {
     setDraft(keyword)
   }, [keyword])
 
-  const handleRecentChange = (pressed: boolean) => {
-    setRecent(pressed)
-    saveRecentSort(pressed)
-  }
-
-  const displayedCards = recent
-    ? [...cards].sort((a, b) => {
-        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
-        return Date.parse(b.update_time) - Date.parse(a.update_time)
-      })
-    : cards
+  const collectionNames = new Map(collections.map((collection) => [collection.id, collection.name]))
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -89,9 +65,9 @@ export function CardList({
     onSearch('')
   }
 
-  const togglePin = async (card: Card) => {
+  const toggleArchive = async (card: Card) => {
     try {
-      await updatePin.mutateAsync({ id: card.id, pinned: !card.pinned })
+      await updateArchived.mutateAsync({ id: card.id, archived: !card.archived })
       setError(null)
     } catch (err) {
       setError((err as Error).message)
@@ -100,30 +76,30 @@ export function CardList({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex items-center justify-between border-b px-3 py-2">
-        <div className="flex items-center gap-1.5">
-          <span className="text-sm font-medium">Cards</span>
-          {appVersion ? (
-            <span className="text-[11px] tabular-nums leading-none text-muted-foreground">{appVersion}</span>
+      <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+        <div className="flex min-w-0 items-center gap-1">
+          {onBack ? (
+            <Button variant="ghost" size="icon-sm" aria-label="返回合集" onClick={onBack}>
+              <ChevronLeft />
+            </Button>
           ) : null}
-          {checkingUpdate ? <Loader2 className="size-3 animate-spin text-muted-foreground" /> : null}
+          <span className="truncate text-sm font-medium">{collectionName ?? (archived ? '已归档' : '卡片')}</span>
         </div>
-        <Button size="sm" onClick={onCreate}>
-          <Plus />
-          新增
-        </Button>
+        {archived ? null : (
+          <Button size="sm" disabled={!collectionName} onClick={onCreate}>
+            <Plus />
+            新增
+          </Button>
+        )}
       </div>
       <form className="relative z-10 flex items-center gap-1.5 border-b px-3 py-2" onSubmit={submit}>
-        <Toggle
-          type="button"
-          variant="outline"
-          size="sm"
-          pressed={recent}
-          onPressedChange={handleRecentChange}
-        >
-          Recent
-        </Toggle>
-        <CardSearchInput id="cards-search" value={draft} onChange={setDraft} onPick={onSelect} />
+        <CardSearchInput
+          id="cards-search"
+          archived={archived}
+          value={draft}
+          onChange={setDraft}
+          onPick={onSelect}
+        />
         {keyword ? (
           <Button type="button" variant="outline" size="sm" onClick={reset}>
             <RotateCcw />
@@ -133,33 +109,38 @@ export function CardList({
       </form>
       {error ? <p className="border-b px-3 py-1.5 text-sm text-destructive">{error}</p> : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-        {displayedCards.map((card) => (
-          <CardListItem
-            key={card.id}
-            card={card}
-            keyword={keyword}
-            selected={selectedId === card.id}
-            onSelect={onSelect}
-            onTogglePin={(target) => void togglePin(target)}
-          />
-        ))}
+        {cards.length === 0 ? (
+          <p className="px-2.5 py-6 text-center text-xs text-muted-foreground">
+            {keyword ? '没有匹配的卡片' : archived ? '暂无归档卡片' : '该合集暂无卡片'}
+          </p>
+        ) : (
+          cards.map((card) => (
+            <CardListItem
+              key={card.id}
+              card={card}
+              keyword={keyword}
+              selected={selectedId === card.id}
+              collectionName={showCollectionNames ? collectionNames.get(card.collection_id) : undefined}
+              onSelect={onSelect}
+              onToggleArchive={(target) => void toggleArchive(target)}
+              onMove={archived ? undefined : (target) => setMoveTarget(target)}
+            />
+          ))
+        )}
       </div>
-      {showFooter ? (
-        <>
-          <div className="flex h-8 shrink-0 items-center justify-between border-t px-3">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              aria-label="设置"
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Settings />
-            </Button>
-            <span className="text-xs tabular-nums text-muted-foreground">{cardTotal}</span>
-          </div>
-          <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
-        </>
+
+      {moveTarget ? (
+        <MoveCardDialog
+          card={moveTarget}
+          open
+          onOpenChange={(open) => {
+            if (!open) setMoveTarget(null)
+          }}
+          onMoved={(collectionId) => {
+            onMoved(moveTarget.id, collectionId)
+            setMoveTarget(null)
+          }}
+        />
       ) : null}
     </div>
   )
@@ -169,8 +150,10 @@ type CardListItemProps = {
   card: Card
   keyword: string
   selected: boolean
+  collectionName?: string
   onSelect: (id: number) => void
-  onTogglePin: (card: Card) => void
+  onToggleArchive: (card: Card) => void
+  onMove?: (card: Card) => void
 }
 
 // Base UI 的 ContextMenuTrigger 不随 render 的元素收窄事件类型，仍按 div 推导，这里直接取它的处理函数参数类型。
@@ -181,7 +164,15 @@ type TriggerTouchEndEvent = Parameters<
   NonNullable<ComponentProps<typeof ContextMenuTrigger>['onTouchEnd']>
 >[0]
 
-function CardListItem({ card, keyword, selected, onSelect, onTogglePin }: CardListItemProps) {
+function CardListItem({
+  card,
+  keyword,
+  selected,
+  collectionName,
+  onSelect,
+  onToggleArchive,
+  onMove,
+}: CardListItemProps) {
   const pointerTypeRef = useRef('mouse')
   const suppressClickRef = useRef(false)
   const snippet = keyword ? contentSnippet(card.content, keyword) : ''
@@ -227,22 +218,27 @@ function CardListItem({ card, keyword, selected, onSelect, onTogglePin }: CardLi
         onTouchEnd={handleTouchEnd}
         onClick={handleClick}
       >
-        <div className="flex w-full min-w-0 items-center gap-2">
-          <span className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="truncate text-sm">{highlightText(card.title, keyword)}</span>
-            <StarRating value={card.level} />
-            {snippet ? (
-              <span className="line-clamp-1 text-xs text-muted-foreground">{highlightText(snippet, keyword)}</span>
-            ) : null}
-          </span>
-          {card.pinned ? <Pin className="size-3.5 shrink-0 text-muted-foreground" /> : null}
-        </div>
+        <span className="flex w-full min-w-0 flex-col gap-1">
+          <span className="truncate text-sm">{highlightText(card.title, keyword)}</span>
+          {snippet ? (
+            <span className="line-clamp-1 text-xs text-muted-foreground">{highlightText(snippet, keyword)}</span>
+          ) : null}
+          {collectionName ? (
+            <span className="truncate text-[11px] text-muted-foreground">{collectionName}</span>
+          ) : null}
+        </span>
       </ContextMenuTrigger>
       <ContextMenuContent>
-        <ContextMenuItem onClick={() => onTogglePin(card)}>
-          {card.pinned ? <PinOff /> : <Pin />}
-          {card.pinned ? '取消置顶' : '置顶'}
+        <ContextMenuItem onClick={() => onToggleArchive(card)}>
+          {card.archived ? <ArchiveRestore /> : <Archive />}
+          {card.archived ? '取消归档' : '归档'}
         </ContextMenuItem>
+        {onMove ? (
+          <ContextMenuItem onClick={() => onMove(card)}>
+            <FolderInput />
+            移动到合集…
+          </ContextMenuItem>
+        ) : null}
       </ContextMenuContent>
     </ContextMenu>
   )

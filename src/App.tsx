@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Download, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { ChevronLeft, Download, X } from 'lucide-react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Update } from '@tauri-apps/plugin-updater'
 import {
@@ -12,12 +12,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
+import { CollectionList } from '@/components/CollectionList'
 import { CardList } from '@/components/CardList'
 import { CardDetail } from '@/components/CardDetail'
 import { CreateCardDialog } from '@/components/CreateCardDialog'
 import { AuthDialog } from '@/components/AuthDialog'
-import { useCardList } from '@/hooks/useCards'
+import { useCardList, useCollectionList } from '@/hooks/useCards'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { cn } from '@/lib/utils'
 import { ShortcutsProvider, useShortcutListener } from '@/hooks/useShortcuts'
@@ -33,33 +35,69 @@ import {
 
 const queryClient = new QueryClient()
 
-type DetailHistoryState = { cardDetail: number }
-type SearchHistoryState = { cardSearch: true }
+const COLLECTION_STORAGE_KEY = 'cards.collection'
+// 「已归档」不是真实合集，用 0 作为列表标识（真实合集 id 从 1 开始）
+const ARCHIVED_VIEW_ID = 0
+
+type DetailHistoryState = { cardDetail: number; collection: number }
+type CardListHistoryState = { collection: number; cardSearch?: true }
+type MobilePage = 'collections' | 'cards' | 'detail'
 
 function isDetailState(state: unknown): state is DetailHistoryState {
   return (
     typeof state === 'object' &&
     state !== null &&
     'cardDetail' in state &&
-    typeof (state as DetailHistoryState).cardDetail === 'number'
+    typeof (state as DetailHistoryState).cardDetail === 'number' &&
+    'collection' in state &&
+    typeof (state as DetailHistoryState).collection === 'number'
   )
 }
 
-function isSearchState(state: unknown): state is SearchHistoryState {
+function isCardListState(state: unknown): state is CardListHistoryState {
   return (
     typeof state === 'object' &&
     state !== null &&
-    'cardSearch' in state &&
-    (state as SearchHistoryState).cardSearch === true
+    'collection' in state &&
+    typeof (state as CardListHistoryState).collection === 'number'
   )
+}
+
+function isSearchState(state: unknown): state is CardListHistoryState {
+  return isCardListState(state) && state.cardSearch === true
+}
+
+function loadStoredCollectionId(): number | null {
+  try {
+    const raw = localStorage.getItem(COLLECTION_STORAGE_KEY)
+    if (!raw) return null
+    const id = Number(raw)
+    return Number.isInteger(id) && id >= ARCHIVED_VIEW_ID ? id : null
+  } catch {
+    return null
+  }
+}
+
+function saveStoredCollectionId(id: number) {
+  try {
+    localStorage.setItem(COLLECTION_STORAGE_KEY, String(id))
+  } catch {}
+}
+
+function clearStoredCollectionId() {
+  try {
+    localStorage.removeItem(COLLECTION_STORAGE_KEY)
+  } catch {}
 }
 
 function CardsPage() {
   const isDesktop = useMediaQuery('(min-width: 1024px)')
   const [keyword, setKeyword] = useState('')
-  const { data: cards = [] } = useCardList(keyword)
-  const { data: allCards = [] } = useCardList()
+  const { data: collections = [], isFetching: collectionsFetching } = useCollectionList()
+  const { data: allCards = [] } = useCardList({ archived: 'all' })
+  const [selectedCollectionId, setSelectedCollectionId] = useState<number | null>(null)
   const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [mobilePage, setMobilePage] = useState<MobilePage>('collections')
   const [autoFocusId, setAutoFocusId] = useState<number | null>(null)
   const [createOpen, setCreateOpen] = useState(false)
   const [pendingUpdate, setPendingUpdate] = useState<Update | null>(null)
@@ -68,6 +106,35 @@ function CardsPage() {
   const [appVersion, setAppVersion] = useState('')
   const [checkingUpdate, setCheckingUpdate] = useState(isTauri)
 
+  const archivedView = selectedCollectionId === ARCHIVED_VIEW_ID
+  const searching = keyword.trim().length > 0
+  const { data: cards = [] } = useCardList({
+    q: keyword,
+    collectionId: searching || archivedView ? undefined : (selectedCollectionId ?? undefined),
+    // 已归档视图只看已归档卡片；搜索与合集视图只看未归档卡片
+    archived: archivedView,
+    enabled: searching || selectedCollectionId !== null,
+  })
+
+  // 合集计数只算未归档卡片；totalCounts 用于删除合集时的转移提示
+  const { counts, totalCounts, archivedCount } = useMemo(() => {
+    const active: Record<number, number> = {}
+    const total: Record<number, number> = {}
+    let archived = 0
+    for (const card of allCards) {
+      total[card.collection_id] = (total[card.collection_id] ?? 0) + 1
+      if (card.archived) {
+        archived += 1
+        continue
+      }
+      active[card.collection_id] = (active[card.collection_id] ?? 0) + 1
+    }
+    return { counts: active, totalCounts: total, archivedCount: archived }
+  }, [allCards])
+
+  const activeCollection = archivedView
+    ? null
+    : (collections.find((collection) => collection.id === selectedCollectionId) ?? null)
   const selected = allCards.find((card) => card.id === selectedId) ?? null
 
   useEffect(() => {
@@ -87,6 +154,74 @@ function CardsPage() {
     }
   }, [])
 
+  // 恢复上次选中的合集或「已归档」；列表变化（如被删除）时回落到默认合集，再回落到第一项
+  useEffect(() => {
+    if (collections.length === 0) return
+    if (
+      selectedCollectionId !== null &&
+      (selectedCollectionId === ARCHIVED_VIEW_ID ||
+        collections.some((collection) => collection.id === selectedCollectionId))
+    ) {
+      return
+    }
+    // 新建/删除合集后列表仍在重拉取，等最新数据回来再决定，避免把刚选中的新合集覆盖掉
+    if (collectionsFetching) return
+    const stored = loadStoredCollectionId()
+    if (stored === ARCHIVED_VIEW_ID) {
+      setSelectedCollectionId(ARCHIVED_VIEW_ID)
+      return
+    }
+    const next =
+      collections.find((collection) => collection.id === stored) ??
+      collections.find((collection) => collection.is_default) ??
+      collections[0]
+    if (!next) return
+    setSelectedCollectionId(next.id)
+    saveStoredCollectionId(next.id)
+  }, [collections, collectionsFetching, selectedCollectionId])
+
+  // 移动端刷新后按历史状态恢复到对应页面
+  useEffect(() => {
+    const state: unknown = history.state
+    if (isDetailState(state)) {
+      setSelectedCollectionId(state.collection)
+      setSelectedId(state.cardDetail)
+      setMobilePage('detail')
+      saveStoredCollectionId(state.collection)
+      return
+    }
+    if (isCardListState(state)) {
+      setSelectedCollectionId(state.collection)
+      setSelectedId(null)
+      setMobilePage('cards')
+      saveStoredCollectionId(state.collection)
+    }
+  }, [])
+
+  useEffect(() => {
+    const onPop = () => {
+      const state: unknown = history.state
+      if (isDetailState(state)) {
+        setSelectedCollectionId(state.collection)
+        setSelectedId(state.cardDetail)
+        setMobilePage('detail')
+        return
+      }
+      if (isCardListState(state)) {
+        setSelectedCollectionId(state.collection)
+        setSelectedId(null)
+        setMobilePage('cards')
+        if (!isSearchState(state)) setKeyword('')
+        return
+      }
+      setSelectedId(null)
+      setKeyword('')
+      setMobilePage('collections')
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
   const handleInstallUpdate = async () => {
     if (!pendingUpdate) return
     setUpdating(true)
@@ -99,35 +234,60 @@ function CardsPage() {
     }
   }
 
-  useEffect(() => {
-    const onPop = () => {
-      if (isDetailState(history.state)) {
-        setSelectedId(history.state.cardDetail)
-      } else {
-        setSelectedId(null)
-        if (!isSearchState(history.state)) {
-          setKeyword('')
-        }
-      }
-    }
-    window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
-  }, [])
+  const selectCollection = (id: number) => {
+    setSelectedCollectionId(id)
+    saveStoredCollectionId(id)
+    setSelectedId(null)
+    setKeyword('')
+    if (isDesktop) return
+    setMobilePage('cards')
+    history.pushState({ collection: id }, '')
+  }
+
+  const selectArchived = () => {
+    setSelectedCollectionId(ARCHIVED_VIEW_ID)
+    saveStoredCollectionId(ARCHIVED_VIEW_ID)
+    setSelectedId(null)
+    setKeyword('')
+    if (isDesktop) return
+    setMobilePage('cards')
+    history.pushState({ collection: ARCHIVED_VIEW_ID }, '')
+  }
 
   const handleSelect = (id: number) => {
+    const card = allCards.find((item) => item.id === id) ?? null
+    // 在「已归档」里点开卡片时保持归档上下文，不跟随卡片所属合集切换
+    const collectionId = archivedView ? ARCHIVED_VIEW_ID : (card?.collection_id ?? selectedCollectionId)
+    if (collectionId === null) return
+    if (!archivedView && collectionId !== selectedCollectionId) {
+      setSelectedCollectionId(collectionId)
+      saveStoredCollectionId(collectionId)
+    }
     setSelectedId(id)
     setAutoFocusId(null)
-    if (!isDesktop) {
-      if (isDetailState(history.state)) {
-        history.replaceState({ cardDetail: id }, '')
-      } else {
-        history.pushState({ cardDetail: id }, '')
-      }
+    if (isDesktop) return
+    setMobilePage('detail')
+    const state: unknown = history.state
+    if (isCardListState(state) && state.collection !== collectionId) {
+      // 全局搜索跨合集点选时，先让当前卡片列表的历史状态跟随目标合集，返回时保持上下文一致
+      history.replaceState({ ...state, collection: collectionId }, '')
+    }
+    const nextState: DetailHistoryState = { cardDetail: id, collection: collectionId }
+    if (isDetailState(history.state)) {
+      history.replaceState(nextState, '')
+    } else {
+      history.pushState(nextState, '')
     }
   }
 
   const handleCreated = (id: number) => {
-    if (!isDesktop) return
+    if (!isDesktop) {
+      if (mobilePage === 'collections' && selectedCollectionId !== null) {
+        history.pushState({ collection: selectedCollectionId }, '')
+        setMobilePage('cards')
+      }
+      return
+    }
     setSelectedId(id)
     setAutoFocusId(id)
   }
@@ -136,24 +296,66 @@ function CardsPage() {
     setSelectedId(null)
     if (isDetailState(history.state)) {
       history.back()
+    } else {
+      setMobilePage('cards')
     }
   }
 
-  const handleBack = () => {
+  const handleDetailBack = () => {
     if (isDetailState(history.state)) {
       history.back()
     } else {
       setSelectedId(null)
+      setMobilePage('cards')
+    }
+  }
+
+  const handleCardListBack = () => {
+    if (isCardListState(history.state)) {
+      history.back()
+    } else {
+      setMobilePage('collections')
+    }
+  }
+
+  const handleCollectionCreated = (id: number) => {
+    setSelectedCollectionId(id)
+    saveStoredCollectionId(id)
+    setSelectedId(null)
+    setKeyword('')
+  }
+
+  const handleCollectionDeleted = (id: number) => {
+    if (id !== selectedCollectionId) return
+    clearStoredCollectionId()
+    setSelectedCollectionId(null)
+    setSelectedId(null)
+    setKeyword('')
+  }
+
+  const handleMoved = (_cardId: number, collectionId: number) => {
+    setSelectedCollectionId(collectionId)
+    saveStoredCollectionId(collectionId)
+    if (isDesktop) return
+    const state: unknown = history.state
+    if (isDetailState(state)) {
+      history.replaceState({ cardDetail: state.cardDetail, collection: collectionId }, '')
+    } else if (isCardListState(state)) {
+      history.replaceState({ ...state, collection: collectionId }, '')
     }
   }
 
   const handleSearch = (q: string) => {
     const next = q.trim()
     setKeyword(next)
-    if (isDesktop) return
+    if (isDesktop || mobilePage !== 'cards') return
     if (next) {
-      if (!isSearchState(history.state) && !isDetailState(history.state)) {
-        history.pushState({ cardSearch: true }, '')
+      if (
+        !isSearchState(history.state) &&
+        !isDetailState(history.state) &&
+        selectedCollectionId !== null
+      ) {
+        history.pushState({ collection: selectedCollectionId, cardSearch: true }, '')
       }
     } else if (isSearchState(history.state)) {
       history.back()
@@ -161,8 +363,10 @@ function CardsPage() {
   }
 
   const handleCreate = useCallback(() => {
+    // 「已归档」里没有可新增的合集
+    if (selectedCollectionId === null || selectedCollectionId === ARCHIVED_VIEW_ID) return
     setCreateOpen(true)
-  }, [])
+  }, [selectedCollectionId])
 
   const handleFocusSearch = useCallback(() => {
     const el = document.getElementById('cards-search') as HTMLInputElement | null
@@ -175,68 +379,104 @@ function CardsPage() {
     onSearch: handleFocusSearch,
   })
 
-  const list = (
-    <CardList
-      cards={cards}
-      keyword={keyword}
-      selectedId={selectedId}
+  const collectionList = (
+    <CollectionList
+      collections={collections}
+      counts={counts}
+      totalCounts={totalCounts}
+      archivedCount={archivedCount}
+      archivedSelected={archivedView}
+      selectedId={selectedCollectionId}
       appVersion={appVersion}
       checkingUpdate={checkingUpdate}
       showFooter={isDesktop}
-      cardTotal={allCards.length}
+      totalCards={allCards.length}
+      onSelect={selectCollection}
+      onSelectArchived={selectArchived}
+      onCreated={handleCollectionCreated}
+      onDeleted={handleCollectionDeleted}
+    />
+  )
+
+  const cardList = (
+    <CardList
+      cards={cards}
+      collections={collections}
+      collectionName={activeCollection?.name}
+      archived={archivedView}
+      keyword={keyword}
+      selectedId={selectedId}
+      showCollectionNames={searching || archivedView}
       onSelect={handleSelect}
       onCreate={handleCreate}
       onSearch={handleSearch}
+      onMoved={handleMoved}
+      onBack={isDesktop ? undefined : handleCardListBack}
     />
+  )
+
+  const detail = selected ? (
+    <CardDetail
+      key={selected.id}
+      card={selected}
+      collectionName={collections.find((collection) => collection.id === selected.collection_id)?.name}
+      keyword={keyword}
+      autoFocus={selected.id === autoFocusId}
+      onBack={isDesktop ? undefined : handleDetailBack}
+      onDeleted={handleDeleted}
+      onMoved={(collectionId) => handleMoved(selected.id, collectionId)}
+    />
+  ) : (
+    <div className="flex h-full flex-col items-center justify-center gap-2 text-sm text-muted-foreground/60">
+      <span>{selectedCollectionId === null ? '未选中合集' : '未选中卡片'}</span>
+      {isDesktop ? null : (
+        <Button variant="outline" size="sm" onClick={handleDetailBack}>
+          <ChevronLeft />
+          返回
+        </Button>
+      )}
+    </div>
   )
 
   return (
     <div className="flex h-dvh min-h-0 w-full overflow-hidden pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)]">
       {isDesktop ? (
         <>
-          <aside className="w-72 shrink-0 border-r">{list}</aside>
-          <main className="min-w-0 flex-1">
-            {selected ? (
-              <CardDetail
-                key={selected.id}
-                card={selected}
-                keyword={keyword}
-                autoFocus={selected.id === autoFocusId}
-                onDeleted={handleDeleted}
-              />
-            ) : (
-              <div className="flex h-full items-center justify-center text-sm text-muted-foreground/60">
-                未选中卡片
-              </div>
-            )}
-          </main>
+          <aside className="w-56 shrink-0 border-r">{collectionList}</aside>
+          <aside className="w-72 shrink-0 border-r">{cardList}</aside>
+          <main className="min-w-0 flex-1">{detail}</main>
         </>
       ) : (
-        <main className="grid min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)]">
+        <main className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)]">
           <div
             className={cn(
               'col-start-1 row-start-1 h-full min-h-0 overflow-hidden',
-              selected && 'pointer-events-none invisible',
+              mobilePage !== 'collections' && 'pointer-events-none invisible',
             )}
-            inert={!!selected}
+            inert={mobilePage !== 'collections'}
           >
-            {list}
+            {collectionList}
           </div>
-          {selected ? (
-            <div className="col-start-1 row-start-1 h-full min-h-0 overflow-hidden">
-              <CardDetail
-                key={selected.id}
-                card={selected}
-                keyword={keyword}
-                autoFocus={selected.id === autoFocusId}
-                onBack={handleBack}
-                onDeleted={handleDeleted}
-              />
-            </div>
+          <div
+            className={cn(
+              'col-start-1 row-start-1 h-full min-h-0 overflow-hidden',
+              mobilePage !== 'cards' && 'pointer-events-none invisible',
+            )}
+            inert={mobilePage !== 'cards'}
+          >
+            {cardList}
+          </div>
+          {mobilePage === 'detail' ? (
+            <div className="col-start-1 row-start-1 h-full min-h-0 overflow-hidden">{detail}</div>
           ) : null}
         </main>
       )}
-      <CreateCardDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={handleCreated} />
+      <CreateCardDialog
+        open={createOpen}
+        collectionId={archivedView ? null : selectedCollectionId}
+        onOpenChange={setCreateOpen}
+        onCreated={handleCreated}
+      />
       <AuthDialog />
 
       <AlertDialog

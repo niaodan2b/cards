@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import relativeTime from 'dayjs/plugin/relativeTime'
 import 'dayjs/locale/zh-cn'
-import { ChevronLeft, Ellipsis, Pencil, Pin, PinOff, Trash2, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ChevronLeft, Ellipsis, FolderInput, Pencil, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   AlertDialog,
@@ -21,10 +21,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { StarRating } from '@/components/StarRating'
 import { MarkdownEditor } from '@/components/MarkdownEditor'
 import { EditCardDialog } from '@/components/EditCardDialog'
-import { useRemoveCard, useUpdateCardContent, useUpdateCardPin } from '@/hooks/useCards'
+import { MoveCardDialog } from '@/components/MoveCardDialog'
+import { useRemoveCard, useUpdateCardArchived, useUpdateCardContent } from '@/hooks/useCards'
 import { api } from '@/lib/api'
 import { highlightText } from '@/lib/highlight'
 import type { Card } from '@/lib/types'
@@ -34,22 +34,33 @@ dayjs.locale('zh-cn')
 
 type CardDetailProps = {
   card: Card
+  collectionName?: string
   keyword?: string
   autoFocus?: boolean
   onBack?: () => void
   onDeleted: () => void
+  onMoved: (collectionId: number) => void
 }
 
-export function CardDetail({ card, keyword = '', autoFocus = false, onBack, onDeleted }: CardDetailProps) {
+export function CardDetail({
+  card,
+  collectionName,
+  keyword = '',
+  autoFocus = false,
+  onBack,
+  onDeleted,
+  onMoved,
+}: CardDetailProps) {
   const [content, setContent] = useState(card.content)
   const [error, setError] = useState<string | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [editOpen, setEditOpen] = useState(false)
+  const [moveOpen, setMoveOpen] = useState(false)
   const contentRef = useRef(card.content)
   const savedContentRef = useRef(card.content)
   const queryClient = useQueryClient()
   const updateContent = useUpdateCardContent()
-  const updatePin = useUpdateCardPin()
+  const updateArchived = useUpdateCardArchived()
   const removeCard = useRemoveCard()
 
   contentRef.current = content
@@ -90,9 +101,9 @@ export function CardDetail({ card, keyword = '', autoFocus = false, onBack, onDe
     }
   }
 
-  const togglePin = async () => {
+  const toggleArchived = async () => {
     try {
-      await updatePin.mutateAsync({ id: card.id, pinned: !card.pinned })
+      await updateArchived.mutateAsync({ id: card.id, archived: !card.archived })
       setError(null)
     } catch (err) {
       setError((err as Error).message)
@@ -110,22 +121,28 @@ export function CardDetail({ card, keyword = '', autoFocus = false, onBack, onDe
           ) : null}
           <div className="flex min-w-0 flex-col gap-1.5">
             <h2 className="truncate text-base font-medium">{highlightText(card.title, keyword)}</h2>
-            <StarRating value={card.level} />
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <Button variant="ghost" size="icon-sm" disabled={updatePin.isPending} onClick={() => void togglePin()}>
-            {card.pinned ? <PinOff /> : <Pin />}
-          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" />}>
               <Ellipsis />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-auto">
+              <DropdownMenuItem disabled={updateArchived.isPending} onClick={() => void toggleArchived()}>
+                {card.archived ? <ArchiveRestore /> : <Archive />}
+                {card.archived ? '取消归档' : '归档'}
+              </DropdownMenuItem>
               <DropdownMenuItem onClick={() => setEditOpen(true)}>
                 <Pencil />
                 编辑
               </DropdownMenuItem>
+              {card.archived ? null : (
+                <DropdownMenuItem onClick={() => setMoveOpen(true)}>
+                  <FolderInput />
+                  移动到合集
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem variant="destructive" onClick={() => setConfirmOpen(true)}>
                 <Trash2 />
                 删除
@@ -146,11 +163,18 @@ export function CardDetail({ card, keyword = '', autoFocus = false, onBack, onDe
         />
       </div>
       <div className="flex h-8 shrink-0 items-center border-t px-4 text-xs text-muted-foreground">
-        创建于 {dayjs(card.create_time).fromNow()} · 更新于 {dayjs(card.update_time).fromNow()}
+        <span className="truncate">
+          {collectionName ? `合集：${collectionName} · ` : ''}
+          {card.archived ? '已归档 · ' : ''}
+          创建于 {dayjs(card.create_time).fromNow()} · 更新于 {dayjs(card.update_time).fromNow()}
+        </span>
       </div>
       {error && <p className="border-t px-4 py-2 text-sm text-destructive">{error}</p>}
 
       <EditCardDialog open={editOpen} onOpenChange={setEditOpen} card={card} />
+      {card.archived ? null : (
+        <MoveCardDialog card={card} open={moveOpen} onOpenChange={setMoveOpen} onMoved={onMoved} />
+      )}
 
       <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
         <AlertDialogContent size="sm">

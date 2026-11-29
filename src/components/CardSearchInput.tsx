@@ -9,14 +9,16 @@ const LIMIT = 8
 
 type CardSearchInputProps = {
   id?: string
+  // 已归档视图只提示已归档卡片，其余视图只提示未归档卡片
+  archived?: boolean
   value: string
   onChange: (value: string) => void
   onPick: (id: number) => void
   className?: string
 }
 
-export function CardSearchInput({ id, value, onChange, onPick, className }: CardSearchInputProps) {
-  const { data: allCards = [] } = useCardList()
+export function CardSearchInput({ id, archived = false, value, onChange, onPick, className }: CardSearchInputProps) {
+  const { data: allCards = [] } = useCardList({ archived })
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
 

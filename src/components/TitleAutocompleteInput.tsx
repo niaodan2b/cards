@@ -20,7 +20,8 @@ export function TitleAutocompleteInput({
   excludeId,
   autoFocus,
 }: TitleAutocompleteInputProps) {
-  const { data: allCards = [] } = useCardList()
+  // 标题联想只取未归档卡片，已归档卡片不会再作为新增/编辑建议
+  const { data: allCards = [] } = useCardList({ archived: false })
   const { contains } = Autocomplete.useFilter({ sensitivity: 'base' })
   const [open, setOpen] = useState(false)
 

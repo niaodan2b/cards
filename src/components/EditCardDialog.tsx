@@ -9,7 +9,6 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { StarRating } from '@/components/StarRating'
 import { TitleAutocompleteInput } from '@/components/TitleAutocompleteInput'
 import { useUpdateCardMeta } from '@/hooks/useCards'
 import type { Card } from '@/lib/types'
@@ -22,16 +21,14 @@ type EditCardDialogProps = {
 
 export function EditCardDialog({ open, onOpenChange, card }: EditCardDialogProps) {
   const [title, setTitle] = useState(card.title)
-  const [level, setLevel] = useState(card.level)
   const [error, setError] = useState<string | null>(null)
   const updateMeta = useUpdateCardMeta()
 
   useEffect(() => {
     if (!open) return
     setTitle(card.title)
-    setLevel(card.level)
     setError(null)
-  }, [open, card.title, card.level])
+  }, [open, card.title])
 
   const submit = async () => {
     const trimmed = title.trim()
@@ -40,7 +37,7 @@ export function EditCardDialog({ open, onOpenChange, card }: EditCardDialogProps
       return
     }
     try {
-      await updateMeta.mutateAsync({ id: card.id, title: trimmed, level })
+      await updateMeta.mutateAsync({ id: card.id, title: trimmed })
       onOpenChange(false)
     } catch (err) {
       setError((err as Error).message)
@@ -66,10 +63,6 @@ export function EditCardDialog({ open, onOpenChange, card }: EditCardDialogProps
                 setError(null)
               }}
             />
-          </div>
-          <div className="grid gap-1.5">
-            <Label>等级</Label>
-            <StarRating value={level} onChange={setLevel} />
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
         </div>

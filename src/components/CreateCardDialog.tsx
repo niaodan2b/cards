@@ -9,26 +9,24 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { StarRating } from '@/components/StarRating'
 import { TitleAutocompleteInput } from '@/components/TitleAutocompleteInput'
 import { useCreateCard } from '@/hooks/useCards'
 
 type CreateCardDialogProps = {
   open: boolean
+  collectionId: number | null
   onOpenChange: (open: boolean) => void
   onCreated: (id: number) => void
 }
 
-export function CreateCardDialog({ open, onOpenChange, onCreated }: CreateCardDialogProps) {
+export function CreateCardDialog({ open, collectionId, onOpenChange, onCreated }: CreateCardDialogProps) {
   const [title, setTitle] = useState('')
-  const [level, setLevel] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const createCard = useCreateCard()
-  const canSave = level >= 1 && level <= 5
+  const canSave = collectionId !== null
 
   const reset = () => {
     setTitle('')
-    setLevel(0)
     setError(null)
   }
 
@@ -38,14 +36,14 @@ export function CreateCardDialog({ open, onOpenChange, onCreated }: CreateCardDi
   }
 
   const submit = async (continueAdding: boolean) => {
-    if (!canSave) return
+    if (!canSave || collectionId === null) return
     const trimmed = title.trim()
     if (!trimmed) {
       setError('请填写标题')
       return
     }
     try {
-      const id = await createCard.mutateAsync({ title: trimmed, level })
+      const id = await createCard.mutateAsync({ title: trimmed, collection_id: collectionId })
       if (continueAdding) {
         reset()
       } else {
@@ -76,10 +74,6 @@ export function CreateCardDialog({ open, onOpenChange, onCreated }: CreateCardDi
                 setError(null)
               }}
             />
-          </div>
-          <div className="grid gap-1.5">
-            <Label>等级</Label>
-            <StarRating value={level} onChange={setLevel} />
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
         </div>

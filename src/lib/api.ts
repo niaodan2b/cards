@@ -1,10 +1,15 @@
 import { fetchWithAuth } from './auth'
 import type {
   Card,
+  CardArchivedFilter,
+  Collection,
   CreateCardPayload,
+  CreateCollectionPayload,
+  RenameCollectionPayload,
+  UpdateCardArchivedPayload,
+  UpdateCardCollectionPayload,
   UpdateCardContentPayload,
   UpdateCardMetaPayload,
-  UpdateCardPinPayload,
 } from './types'
 
 const BASE = import.meta.env.VITE_API_URL as string
@@ -38,10 +43,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  listCards: (q?: string) => {
+  listCards: (q?: string, collectionId?: number, archived?: CardArchivedFilter) => {
     const keyword = q?.trim()
-    const path = keyword ? `/cards/list?q=${encodeURIComponent(keyword)}` : '/cards/list'
-    return request<Card[]>(path)
+    const params = new URLSearchParams()
+    if (keyword) params.set('q', keyword)
+    if (collectionId !== undefined) params.set('collection_id', String(collectionId))
+    if (archived !== undefined) params.set('archived', String(archived))
+    const search = params.toString()
+    return request<Card[]>(search ? `/cards/list?${search}` : '/cards/list')
   },
   createCard: (payload: CreateCardPayload) =>
     request<number>('/cards/create', { method: 'POST', body: JSON.stringify(payload) }),
@@ -49,8 +58,17 @@ export const api = {
     request<null>('/cards/update-content', { method: 'POST', body: JSON.stringify(payload) }),
   updateCardMeta: (payload: UpdateCardMetaPayload) =>
     request<null>('/cards/update-meta', { method: 'POST', body: JSON.stringify(payload) }),
-  updateCardPin: (payload: UpdateCardPinPayload) =>
-    request<null>('/cards/update-pin', { method: 'POST', body: JSON.stringify(payload) }),
+  updateCardArchived: (payload: UpdateCardArchivedPayload) =>
+    request<null>('/cards/update-archived', { method: 'POST', body: JSON.stringify(payload) }),
+  updateCardCollection: (payload: UpdateCardCollectionPayload) =>
+    request<null>('/cards/update-collection', { method: 'POST', body: JSON.stringify(payload) }),
   removeCard: (id: number) =>
     request<null>('/cards/remove', { method: 'POST', body: JSON.stringify({ id }) }),
+  listCollections: () => request<Collection[]>('/collections/list'),
+  createCollection: (payload: CreateCollectionPayload) =>
+    request<number>('/collections/create', { method: 'POST', body: JSON.stringify(payload) }),
+  renameCollection: (payload: RenameCollectionPayload) =>
+    request<null>('/collections/rename', { method: 'POST', body: JSON.stringify(payload) }),
+  removeCollection: (id: number) =>
+    request<null>('/collections/remove', { method: 'POST', body: JSON.stringify({ id }) }),
 }
