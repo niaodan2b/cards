@@ -1,8 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import dayjs from 'dayjs'
-import relativeTime from 'dayjs/plugin/relativeTime'
-import 'dayjs/locale/zh-cn'
 import { Archive, ArchiveRestore, ChevronLeft, Ellipsis, FolderInput, Pencil, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -29,12 +26,8 @@ import { api } from '@/lib/api'
 import { highlightText } from '@/lib/highlight'
 import type { Card } from '@/lib/types'
 
-dayjs.extend(relativeTime)
-dayjs.locale('zh-cn')
-
 type CardDetailProps = {
   card: Card
-  collectionName?: string
   keyword?: string
   autoFocus?: boolean
   onBack?: () => void
@@ -44,7 +37,6 @@ type CardDetailProps = {
 
 export function CardDetail({
   card,
-  collectionName,
   keyword = '',
   autoFocus = false,
   onBack,
@@ -112,16 +104,14 @@ export function CardDetail({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-start justify-between gap-3 border-b px-4 py-3">
-        <div className="flex min-w-0 items-start gap-1">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-3 border-b px-4">
+        <div className="flex min-w-0 items-center gap-1">
           {onBack ? (
             <Button variant="ghost" size="icon-sm" onClick={onBack}>
               <ChevronLeft />
             </Button>
           ) : null}
-          <div className="flex min-w-0 flex-col gap-1.5">
-            <h2 className="truncate text-base font-medium">{highlightText(card.title, keyword)}</h2>
-          </div>
+          <h2 className="min-w-0 truncate text-base font-medium">{highlightText(card.title, keyword)}</h2>
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <DropdownMenu>
@@ -161,13 +151,6 @@ export function CardDetail({
             void saveContent(markdown)
           }}
         />
-      </div>
-      <div className="flex h-8 shrink-0 items-center border-t px-4 text-xs text-muted-foreground">
-        <span className="truncate">
-          {collectionName ? `合集：${collectionName} · ` : ''}
-          {card.archived ? '已归档 · ' : ''}
-          创建于 {dayjs(card.create_time).fromNow()} · 更新于 {dayjs(card.update_time).fromNow()}
-        </span>
       </div>
       {error && <p className="border-t px-4 py-2 text-sm text-destructive">{error}</p>}
 

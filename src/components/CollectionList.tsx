@@ -34,6 +34,7 @@ type CollectionListProps = {
   checkingUpdate?: boolean
   showFooter?: boolean
   totalCards?: number
+  dropTargetId?: number | null
   onSelect: (id: number) => void
   onSelectArchived: () => void
   onCreated: (id: number) => void
@@ -51,6 +52,7 @@ export function CollectionList({
   checkingUpdate,
   showFooter = false,
   totalCards = 0,
+  dropTargetId = null,
   onSelect,
   onSelectArchived,
   onCreated,
@@ -79,7 +81,7 @@ export function CollectionList({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex items-center justify-between border-b px-3 py-2">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b px-3">
         <div className="flex items-center gap-1.5">
           <span className="text-sm font-medium">合集</span>
           {appVersion ? (
@@ -106,7 +108,9 @@ export function CollectionList({
               className={cn(
                 'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm outline-none select-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 data-popup-open:bg-muted',
                 selectedId === collection.id && 'bg-muted',
+                dropTargetId === collection.id && 'bg-primary/10 ring-2 ring-primary/40',
               )}
+              data-collection-id={collection.id}
               onClick={() => onSelect(collection.id)}
             >
               <span className="min-w-0 flex-1 truncate">{collection.name}</span>
@@ -145,11 +149,11 @@ export function CollectionList({
           <p className="px-2.5 py-2 text-xs text-muted-foreground">暂无合集</p>
         ) : null}
       </div>
-      <div className="shrink-0 border-t p-1.5">
+      <div className="shrink-0 border-t p-1">
         <button
           type="button"
           className={cn(
-            'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm outline-none select-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50',
+            'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm outline-none select-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50',
             archivedSelected && 'bg-muted',
           )}
           onClick={onSelectArchived}

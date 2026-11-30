@@ -9,6 +9,7 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu'
 import { MoveCardDialog } from '@/components/MoveCardDialog'
+import type { CardDragStartPoint } from '@/hooks/useCardDrag'
 import { useUpdateCardArchived } from '@/hooks/useCards'
 import { cn } from '@/lib/utils'
 import { contentSnippet, highlightText } from '@/lib/highlight'
@@ -23,10 +24,13 @@ type CardListProps = {
   keyword: string
   selectedId: number | null
   showCollectionNames?: boolean
+  draggingId?: number | null
+  dropError?: string | null
   onSelect: (id: number) => void
   onCreate: () => void
   onSearch: (keyword: string) => void
   onMoved: (cardId: number, collectionId: number) => void
+  onDragStart?: (card: Card, point: CardDragStartPoint) => void
   onBack?: () => void
 }
 
@@ -38,10 +42,13 @@ export function CardList({
   keyword,
   selectedId,
   showCollectionNames = false,
+  draggingId = null,
+  dropError = null,
   onSelect,
   onCreate,
   onSearch,
   onMoved,
+  onDragStart,
   onBack,
 }: CardListProps) {
   const [draft, setDraft] = useState(keyword)
@@ -76,7 +83,7 @@ export function CardList({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b px-3">
         <div className="flex min-w-0 items-center gap-1">
           {onBack ? (
             <Button variant="ghost" size="icon-sm" aria-label="返回合集" onClick={onBack}>
@@ -107,7 +114,9 @@ export function CardList({
           </Button>
         ) : null}
       </form>
-      {error ? <p className="border-b px-3 py-1.5 text-sm text-destructive">{error}</p> : null}
+      {error || dropError ? (
+        <p className="border-b px-3 py-1.5 text-sm text-destructive">{error ?? dropError}</p>
+      ) : null}
       <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
         {cards.length === 0 ? (
           <p className="px-2.5 py-6 text-center text-xs text-muted-foreground">
@@ -120,10 +129,12 @@ export function CardList({
               card={card}
               keyword={keyword}
               selected={selectedId === card.id}
+              dragging={draggingId === card.id}
               collectionName={showCollectionNames ? collectionNames.get(card.collection_id) : undefined}
               onSelect={onSelect}
               onToggleArchive={(target) => void toggleArchive(target)}
               onMove={archived ? undefined : (target) => setMoveTarget(target)}
+              onDragStart={archived || card.archived ? undefined : onDragStart}
             />
           ))
         )}
@@ -150,10 +161,12 @@ type CardListItemProps = {
   card: Card
   keyword: string
   selected: boolean
+  dragging: boolean
   collectionName?: string
   onSelect: (id: number) => void
   onToggleArchive: (card: Card) => void
   onMove?: (card: Card) => void
+  onDragStart?: (card: Card, point: CardDragStartPoint) => void
 }
 
 // Base UI 的 ContextMenuTrigger 不随 render 的元素收窄事件类型，仍按 div 推导，这里直接取它的处理函数参数类型。
@@ -168,10 +181,12 @@ function CardListItem({
   card,
   keyword,
   selected,
+  dragging,
   collectionName,
   onSelect,
   onToggleArchive,
   onMove,
+  onDragStart,
 }: CardListItemProps) {
   const pointerTypeRef = useRef('mouse')
   const suppressClickRef = useRef(false)
@@ -187,6 +202,12 @@ function CardListItem({
 
   const handlePointerDown = (event: TriggerPointerDownEvent) => {
     pointerTypeRef.current = event.pointerType
+    onDragStart?.(card, {
+      pointerType: event.pointerType,
+      button: event.button,
+      clientX: event.clientX,
+      clientY: event.clientY,
+    })
   }
 
   const handleTouchStart = () => {
@@ -212,6 +233,8 @@ function CardListItem({
         className={cn(
           'flex w-full flex-col gap-1 rounded-lg px-2.5 py-2 text-left outline-none select-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50 data-popup-open:bg-muted',
           selected && 'bg-muted',
+          onDragStart && 'cursor-grab',
+          dragging && 'opacity-40',
         )}
         onPointerDown={handlePointerDown}
         onTouchStart={handleTouchStart}

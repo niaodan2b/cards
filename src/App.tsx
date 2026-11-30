@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronLeft, Download, X } from 'lucide-react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Update } from '@tauri-apps/plugin-updater'
@@ -19,7 +19,8 @@ import { CardList } from '@/components/CardList'
 import { CardDetail } from '@/components/CardDetail'
 import { CreateCardDialog } from '@/components/CreateCardDialog'
 import { AuthDialog } from '@/components/AuthDialog'
-import { useCardList, useCollectionList } from '@/hooks/useCards'
+import { useCardList, useCollectionList, useUpdateCardCollection } from '@/hooks/useCards'
+import { useCardDrag } from '@/hooks/useCardDrag'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { cn } from '@/lib/utils'
 import { ShortcutsProvider, useShortcutListener } from '@/hooks/useShortcuts'
@@ -105,6 +106,9 @@ function CardsPage() {
   const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null)
   const [appVersion, setAppVersion] = useState('')
   const [checkingUpdate, setCheckingUpdate] = useState(isTauri)
+  const [dropError, setDropError] = useState<string | null>(null)
+  const moveCard = useUpdateCardCollection()
+  const dragGhostRef = useRef<HTMLDivElement>(null)
 
   const archivedView = selectedCollectionId === ARCHIVED_VIEW_ID
   const searching = keyword.trim().length > 0
@@ -345,6 +349,31 @@ function CardsPage() {
     }
   }
 
+  const moveCardToCollection = useCallback(
+    async (cardId: number, collectionId: number) => {
+      setDropError(null)
+      try {
+        await moveCard.mutateAsync({ id: cardId, collection_id: collectionId })
+      } catch (err) {
+        setDropError((err as Error).message)
+      }
+    },
+    [moveCard],
+  )
+
+  const { drag, startDrag } = useCardDrag({
+    ghostRef: dragGhostRef,
+    onDrop: (cardId, collectionId) => void moveCardToCollection(cardId, collectionId),
+  })
+
+  const handleDragStart = useCallback(
+    (...args: Parameters<typeof startDrag>) => {
+      setDropError(null)
+      startDrag(...args)
+    },
+    [startDrag],
+  )
+
   const handleSearch = (q: string) => {
     const next = q.trim()
     setKeyword(next)
@@ -391,6 +420,7 @@ function CardsPage() {
       checkingUpdate={checkingUpdate}
       showFooter={isDesktop}
       totalCards={allCards.length}
+      dropTargetId={drag?.collectionId ?? null}
       onSelect={selectCollection}
       onSelectArchived={selectArchived}
       onCreated={handleCollectionCreated}
@@ -407,10 +437,13 @@ function CardsPage() {
       keyword={keyword}
       selectedId={selectedId}
       showCollectionNames={searching || archivedView}
+      draggingId={drag?.card.id ?? null}
+      dropError={dropError}
       onSelect={handleSelect}
       onCreate={handleCreate}
       onSearch={handleSearch}
       onMoved={handleMoved}
+      onDragStart={isDesktop ? handleDragStart : undefined}
       onBack={isDesktop ? undefined : handleCardListBack}
     />
   )
@@ -419,7 +452,6 @@ function CardsPage() {
     <CardDetail
       key={selected.id}
       card={selected}
-      collectionName={collections.find((collection) => collection.id === selected.collection_id)?.name}
       keyword={keyword}
       autoFocus={selected.id === autoFocusId}
       onBack={isDesktop ? undefined : handleDetailBack}
@@ -518,6 +550,17 @@ function CardsPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <div
+        ref={dragGhostRef}
+        aria-hidden
+        className={cn(
+          'pointer-events-none fixed top-0 left-0 z-50 max-w-60 truncate rounded-md border bg-background px-2 py-1 text-sm shadow-md',
+          drag ? '' : 'hidden',
+        )}
+      >
+        {drag?.card.title}
+      </div>
     </div>
   )
 }
